@@ -10,6 +10,12 @@ QTableView. This module handles touch events directly:
 """
 
 from aqt import gui_hooks
+
+try:
+    from aqt.qt import sip
+except Exception:  # pragma: no cover - stubbed in tests
+    sip = None
+
 from aqt.qt import (
     QAbstractItemView,
     QApplication,
@@ -39,24 +45,89 @@ class _TouchScroller(QObject):
         self._touching = False
         self._moved = False
         self._multi = False
+        self._header_touch = False
+        self._last_x = None
         self._last_y = None
+        self._start_x = None
+        self._start_y = None
         self._last_pos = None
+        self._last_dx = 0.0
         self._last_dy = 0.0
+        self._axis = None
         self._anim = None
         self._cooldown = QElapsedTimer()
         self._cooldown.invalidate()
 
-    def _scrollbar(self):
+    def _scrollbar(self, axis: str):
+        if axis == "x":
+            return self._view.horizontalScrollBar()
         return self._view.verticalScrollBar()
 
+    @staticmethod
+    def _post_click(widget, pos) -> None:
+        press = QMouseEvent(
+            QEvent.Type.MouseButtonPress,
+            QPointF(pos),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        release = QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            QPointF(pos),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.postEvent(widget, press)
+        QApplication.postEvent(widget, release)
+
     def eventFilter(self, obj, event):
+        if sip is not None:
+            try:
+                if sip.isdeleted(self._view) or sip.isdeleted(obj):
+                    return False
+            except Exception:
+                pass
         etype = event.type()
 
-        if etype in (QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate, QEvent.Type.TouchEnd):
+        # The column header is a separate widget above the viewport. A tap
+        # there must reach QHeaderView as a click, not be swallowed by the
+        # table scroller.
+        if obj is self._view.horizontalHeader() and etype in (
+            QEvent.Type.TouchBegin,
+            QEvent.Type.TouchUpdate,
+            QEvent.Type.TouchEnd,
+        ):
+            if etype == QEvent.Type.TouchBegin:
+                self._header_touch = True
+            elif etype == QEvent.Type.TouchEnd:
+                if self._header_touch:
+                    self._post_click(obj, event.points()[0].position())
+                self._header_touch = False
+            return True
+
+        if obj is not self._view.viewport():
+            return False
+
+        if etype in (
+            QEvent.Type.TouchBegin,
+            QEvent.Type.TouchUpdate,
+            QEvent.Type.TouchEnd,
+            QEvent.Type.TouchCancel,
+        ):
+            if etype == QEvent.Type.TouchCancel:
+                self._touching = False
+                self._moved = False
+                self._multi = False
+                self._axis = None
+                self._cooldown.invalidate()
+                return True
             points = event.points()
-            y = None
+            x = y = None
             if points:
                 self._last_pos = points[0].position()
+                x = sum(p.position().x() for p in points) / len(points)
                 y = sum(p.position().y() for p in points) / len(points)
             if len(points) > 1:
                 self._multi = True
@@ -66,53 +137,57 @@ class _TouchScroller(QObject):
                     self._anim.stop()
                 self._touching = True
                 self._moved = False
-                self._last_y = y
-                self._last_dy = 0.0
+                self._axis = None
+                self._start_x = self._last_x = x
+                self._start_y = self._last_y = y
+                self._last_dx = self._last_dy = 0.0
 
-            elif etype == QEvent.Type.TouchUpdate and y is not None:
-                if self._last_y is not None:
+            elif etype == QEvent.Type.TouchUpdate and x is not None and y is not None:
+                if self._last_x is not None and self._last_y is not None:
+                    dx = x - self._last_x
                     dy = y - self._last_y
-                    self._last_y = y
-                    if abs(dy) > 0.5:
-                        self._last_dy = dy
-                        if abs(dy) > self._drag_threshold:
-                            self._moved = True
-                        sb = self._scrollbar()
-                        sb.setValue(sb.value() - int(dy))
+                    self._last_x, self._last_y = x, y
+                    if abs(dx) > 0.5 or abs(dy) > 0.5:
+                        self._last_dx, self._last_dy = dx, dy
+                        if self._axis is None and self._start_x is not None:
+                            total_x = abs(x - self._start_x)
+                            total_y = abs(y - self._start_y)
+                            if max(total_x, total_y) > self._drag_threshold:
+                                self._axis = "x" if total_x >= total_y else "y"
+                                self._moved = True
+                        if self._axis == "x":
+                            sb = self._scrollbar("x")
+                            if sb.maximum() > sb.minimum():
+                                sb.setValue(sb.value() - int(dx))
+                        elif self._axis == "y":
+                            sb = self._scrollbar("y")
+                            if sb.maximum() > sb.minimum():
+                                sb.setValue(sb.value() - int(dy))
                         self._cooldown.restart()
 
             elif etype == QEvent.Type.TouchEnd:
                 self._touching = False
                 if not self._moved and not self._multi and self._last_pos is not None:
-                    viewport = self._view.viewport()
-                    press = QMouseEvent(
-                        QEvent.Type.MouseButtonPress,
-                        QPointF(self._last_pos),
-                        Qt.MouseButton.LeftButton,
-                        Qt.MouseButton.LeftButton,
-                        Qt.KeyboardModifier.NoModifier,
-                    )
-                    release = QMouseEvent(
-                        QEvent.Type.MouseButtonRelease,
-                        QPointF(self._last_pos),
-                        Qt.MouseButton.LeftButton,
-                        Qt.MouseButton.NoButton,
-                        Qt.KeyboardModifier.NoModifier,
-                    )
-                    QApplication.postEvent(viewport, press)
-                    QApplication.postEvent(viewport, release)
-                if self._kinetic and self._moved and abs(self._last_dy) > self._drag_threshold:
-                    sb = self._scrollbar()
+                    self._post_click(self._view.viewport(), self._last_pos)
+                delta = self._last_dx if self._axis == "x" else self._last_dy
+                if self._kinetic and self._moved and abs(delta) > self._drag_threshold:
+                    sb = self._scrollbar(self._axis or "y")
                     target = max(
                         sb.minimum(),
-                        min(sb.maximum(), sb.value() - int(self._last_dy * 8)),
+                        min(sb.maximum(), sb.value() - int(delta * 8)),
                     )
                     self._anim = QPropertyAnimation(sb, b"value")
                     self._anim.setDuration(320)
                     self._anim.setEndValue(target)
                     self._anim.setEasingCurve(QEasingCurve.Type.OutQuad)
                     self._anim.start()
-                self._cooldown.restart()
+                # The gesture is finished. Without this reset, mouse clicks
+                # would be suppressed forever after the first swipe.
+                self._cooldown.invalidate()
+                self._moved = False
+                self._multi = False
+                self._axis = None
+                self._last_pos = None
                 return True
 
             # Consume touch events so Anki never sees them as mouse drags.
@@ -150,8 +225,10 @@ def enable_browser_touch_scroll(browser) -> None:
         drag_threshold=getattr(settings, CFG_DRAG_THRESHOLD, 6.0),
         kinetic=bool(getattr(settings, CFG_KINETIC, True)),
     )
+    header = view.horizontalHeader()
     view.installEventFilter(scroller)
     viewport.installEventFilter(scroller)
+    header.installEventFilter(scroller)
     setattr(view, _MARK, True)
     logger.info("Touch scrolling enabled on Browser table")
 
