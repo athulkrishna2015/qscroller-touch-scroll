@@ -198,7 +198,7 @@ class TestScaffold(unittest.TestCase):
             self.assertEqual(manifest["package"], "cool_cards")
             self.assertEqual(manifest["version"], "0.2.0")
             self.assertIn("Cool Cards", (dest / "README.md").read_text(encoding="utf-8"))
-            self.assertFalse((dest / "addon" / "Support").exists())
+            self.assertTrue((dest / "addon" / "Support" / "UPI.jpg").exists())
             self.assertFalse((dest / "scaffold.py").exists())
 
     def test_template_itself_unchanged(self):
