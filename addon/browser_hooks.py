@@ -40,12 +40,16 @@ class _TouchScroller(QObject):
     def __init__(self, view, drag_threshold: float, kinetic: bool):
         super().__init__(view)
         self._view = view
+        self._header = None
         self._drag_threshold = float(drag_threshold)
         self._kinetic = kinetic
         self._touching = False
         self._moved = False
         self._multi = False
         self._header_touch = False
+        self._header_start_pos = None
+        self._header_last_pos = None
+        self._header_moved = False
         self._last_x = None
         self._last_y = None
         self._start_x = None
@@ -62,6 +66,20 @@ class _TouchScroller(QObject):
         if axis == "x":
             return self._view.horizontalScrollBar()
         return self._view.verticalScrollBar()
+
+    def _reset_gesture(self):
+        self._touching = False
+        self._moved = False
+        self._multi = False
+        self._axis = None
+        self._last_x = self._last_y = None
+        self._start_x = self._start_y = None
+        self._last_pos = None
+        self._last_dx = self._last_dy = 0.0
+        self._header_touch = False
+        self._header_start_pos = self._header_last_pos = None
+        self._header_moved = False
+        self._cooldown.invalidate()
 
     @staticmethod
     def _post_click(widget, pos) -> None:
@@ -83,7 +101,7 @@ class _TouchScroller(QObject):
         QApplication.postEvent(widget, release)
 
     def eventFilter(self, obj, event):
-        if sip is not None:
+        if sip is not None and hasattr(sip, "isdeleted"):
             try:
                 if sip.isdeleted(self._view) or sip.isdeleted(obj):
                     return False
@@ -91,20 +109,46 @@ class _TouchScroller(QObject):
                 pass
         etype = event.type()
 
+        if etype == QEvent.Type.TouchCancel:
+            self._reset_gesture()
+            return True
+
         # The column header is a separate widget above the viewport. A tap
         # there must reach QHeaderView as a click, not be swallowed by the
         # table scroller.
-        if obj is self._view.horizontalHeader() and etype in (
+        if self._header is not None and obj is self._header and etype in (
             QEvent.Type.TouchBegin,
             QEvent.Type.TouchUpdate,
             QEvent.Type.TouchEnd,
         ):
             if etype == QEvent.Type.TouchBegin:
                 self._header_touch = True
+                self._header_moved = False
+                points = event.points()
+                self._header_start_pos = points[0].position() if points else None
+                self._header_last_pos = self._header_start_pos
+            elif etype == QEvent.Type.TouchUpdate:
+                points = event.points()
+                if self._header_start_pos is not None and points:
+                    pos = points[0].position()
+                    delta = pos - self._header_start_pos
+                    if delta.manhattanLength() > self._drag_threshold:
+                        self._header_moved = True
+                    if self._header_moved and self._header_last_pos is not None:
+                        dx = pos.x() - self._header_last_pos.x()
+                        scrollbar = self._scrollbar("x")
+                        if scrollbar.maximum() > scrollbar.minimum():
+                            scrollbar.setValue(scrollbar.value() - int(dx))
+                    self._header_last_pos = pos
             elif etype == QEvent.Type.TouchEnd:
-                if self._header_touch:
-                    self._post_click(obj, event.points()[0].position())
+                points = event.points()
+                pos = points[0].position() if points else self._header_last_pos
+                if self._header_touch and not self._header_moved and pos is not None:
+                    self._post_click(obj, pos)
                 self._header_touch = False
+                self._header_start_pos = None
+                self._header_last_pos = None
+                self._header_moved = False
             return True
 
         if obj is not self._view.viewport():
@@ -114,15 +158,7 @@ class _TouchScroller(QObject):
             QEvent.Type.TouchBegin,
             QEvent.Type.TouchUpdate,
             QEvent.Type.TouchEnd,
-            QEvent.Type.TouchCancel,
         ):
-            if etype == QEvent.Type.TouchCancel:
-                self._touching = False
-                self._moved = False
-                self._multi = False
-                self._axis = None
-                self._cooldown.invalidate()
-                return True
             points = event.points()
             x = y = None
             if points:
@@ -187,6 +223,9 @@ class _TouchScroller(QObject):
                 self._moved = False
                 self._multi = False
                 self._axis = None
+                self._last_x = self._last_y = None
+                self._start_x = self._start_y = None
+                self._last_dx = self._last_dy = 0.0
                 self._last_pos = None
                 return True
 
@@ -209,7 +248,7 @@ class _TouchScroller(QObject):
 
 def enable_browser_touch_scroll(browser) -> None:
     settings = get_settings()
-    if not getattr(settings, CFG_TOUCH_SCROLL, True):
+    if not settings.enabled or not settings.touch_scroll:
         return
     view = browser.form.tableView
     if getattr(view, _MARK, False):
@@ -226,6 +265,8 @@ def enable_browser_touch_scroll(browser) -> None:
         kinetic=bool(getattr(settings, CFG_KINETIC, True)),
     )
     header = view.horizontalHeader()
+    scroller._header = header
+    header.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
     view.installEventFilter(scroller)
     viewport.installEventFilter(scroller)
     header.installEventFilter(scroller)

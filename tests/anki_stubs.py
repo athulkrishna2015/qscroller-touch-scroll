@@ -99,6 +99,7 @@ def install() -> FakeAddonManager:
     aqt._fake_mw = mw
     qt = types.ModuleType("aqt.qt")
     qt.__getattr__ = lambda name: type(name, (_Stub,), {})
+    qt.sip = None
     gui_hooks = types.ModuleType("aqt.gui_hooks")
     gui_hooks.__getattr__ = lambda name: FakeHook()
     utils = types.ModuleType("aqt.utils")

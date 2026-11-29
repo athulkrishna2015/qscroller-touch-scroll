@@ -42,6 +42,7 @@ constants = load("constants")
 config = load("config")
 config_io = load("config_io")
 logger_mod = load("logger")
+browser_hooks = load("browser_hooks")
 
 ui_package = types.ModuleType("addon.config_ui")
 ui_package.__path__ = [str(ROOT / "addon" / "config_ui")]
@@ -178,6 +179,64 @@ class TestUpdateWelcome(unittest.TestCase):
 
     def test_supporter_opt_out(self):
         self.assertFalse(main_dialog.welcome_needed({"supporter_opt_out": True}))
+
+
+class TestTouchScrollerRegression(unittest.TestCase):
+    def test_cancel_clears_gesture_and_stale_delta(self):
+        scroller = browser_hooks._TouchScroller(object(), drag_threshold=6, kinetic=True)
+        scroller._touching = True
+        scroller._moved = True
+        scroller._multi = True
+        scroller._axis = "x"
+        scroller._last_dx = 12
+
+        scroller._reset_gesture()
+
+        self.assertFalse(scroller._touching)
+        self.assertFalse(scroller._moved)
+        self.assertFalse(scroller._multi)
+        self.assertIsNone(scroller._axis)
+        self.assertEqual(scroller._last_dx, 0.0)
+
+    def test_horizontal_header_swipe_does_not_emit_sort_click(self):
+        from unittest.mock import patch
+
+        scroller = browser_hooks._TouchScroller(types.SimpleNamespace(horizontalHeader=lambda: None), drag_threshold=6, kinetic=False)
+        scroller._view.horizontalScrollBar = lambda: types.SimpleNamespace(maximum=lambda: 0, minimum=lambda: 0)
+        header = object()
+        scroller._header = header
+        scroller._view.horizontalHeader = lambda: header
+        class Pos:
+            def __init__(self, x, y):
+                self._x, self._y = x, y
+            def x(self): return self._x
+            def y(self): return self._y
+            def manhattanLength(self): return abs(self._x) + abs(self._y)
+            def __sub__(self, other): return Pos(self._x - other.x(), self._y - other.y())
+        pos = [Pos(0, 0)]
+        event = types.SimpleNamespace(
+            type=lambda: browser_hooks.QEvent.Type.TouchBegin,
+            points=lambda: [types.SimpleNamespace(position=lambda: pos[0])],
+        )
+        with patch.object(scroller, "_post_click") as post_click:
+            self.assertTrue(scroller.eventFilter(header, event))
+            pos[0] = Pos(20, 0)
+            event.type = lambda: browser_hooks.QEvent.Type.TouchUpdate
+            scroller.eventFilter(header, event)
+            event.type = lambda: browser_hooks.QEvent.Type.TouchEnd
+            scroller.eventFilter(header, event)
+        post_click.assert_not_called()
+
+    def test_feature_and_addon_disable_flags_are_honored(self):
+        from unittest.mock import patch
+
+        disabled = types.SimpleNamespace(enabled=False, touch_scroll=True)
+        with patch.object(browser_hooks, "get_settings", return_value=disabled):
+            browser_hooks.enable_browser_touch_scroll(types.SimpleNamespace())
+
+        touch_disabled = types.SimpleNamespace(enabled=True, touch_scroll=False)
+        with patch.object(browser_hooks, "get_settings", return_value=touch_disabled):
+            browser_hooks.enable_browser_touch_scroll(types.SimpleNamespace())
 
 
 class TestScaffold(unittest.TestCase):
