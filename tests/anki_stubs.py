@@ -93,6 +93,7 @@ def install() -> FakeAddonManager:
     )
 
     aqt = types.ModuleType("aqt")
+    aqt.__path__ = []
     aqt.mw = None  # import-safe: addon/__init__.py must not run during tests
     aqt._fake_manager = manager
     aqt._fake_mw = mw
@@ -104,6 +105,10 @@ def install() -> FakeAddonManager:
     utils.showInfo = lambda *a, **k: None
     utils.tooltip = lambda *a, **k: None
     utils.askUser = lambda *a, **k: True
+    utils.openLink = lambda *a, **k: None
+    webview = types.ModuleType("aqt.webview")
+    webview.AnkiWebView = _Stub
+    aqt.webview = webview
     aqt.qt = qt
     aqt.gui_hooks = gui_hooks
     aqt.utils = utils
@@ -122,6 +127,7 @@ def install() -> FakeAddonManager:
         "aqt.qt": qt,
         "aqt.gui_hooks": gui_hooks,
         "aqt.utils": utils,
+        "aqt.webview": webview,
         "anki": anki,
         "anki.hooks": hooks,
         "anki.errors": errors,
