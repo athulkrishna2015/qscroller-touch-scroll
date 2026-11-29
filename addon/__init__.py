@@ -6,7 +6,7 @@ then wire hooks and the config UI. Import-safe outside Anki (``mw`` may be
 None), so tests can import submodules without a running Anki.
 """
 
-ADDON_PACKAGE = __name__.split(".")[0]
+from .constants import ADDON_PACKAGE
 
 try:
     from aqt import mw
@@ -53,12 +53,8 @@ if mw is not None and getattr(mw, "addonManager", None) is not None:
 
         QTimer.singleShot(2000, delayed_startup)
 
-    def on_profile_will_close():
-        from .config_ui.main_dialog import close_config_dialog
-
-        close_config_dialog()
-
+    # config_ui.init_config_ui() owns the dialog and registers its own
+    # profile_will_close handler; do not register a second one here.
     gui_hooks.profile_did_open.append(on_profile_loaded)
-    gui_hooks.profile_will_close.append(on_profile_will_close)
     init_hooks()
     init_config_ui()

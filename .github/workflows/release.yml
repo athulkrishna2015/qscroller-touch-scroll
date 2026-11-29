@@ -107,8 +107,13 @@ jobs:
         id: build
         run: |
           set -euo pipefail
-          python3 make_ankiaddon.py "${{ steps.version.outputs.version }}"
-          asset=$(ls qscroller_touch_scroll_v*.ankiaddon)
+          python3 make_ankiaddon.py --clean "${{ steps.version.outputs.version }}"
+          mapfile -t assets < <(ls qscroller_touch_scroll_v*.ankiaddon)
+          if [ "${#assets[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one .ankiaddon, found ${#assets[@]}: ${assets[*]}" >&2
+            exit 1
+          fi
+          asset="${assets[0]}"
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
           echo "Built $asset"
 
@@ -146,7 +151,9 @@ jobs:
           addon-id: ${{ vars.ANKIWEB_ADDON_ID }}
           title: "QScroller Touch Scroll"
           tags: "anki productivity"
-          support-page: "https://github.com/athulkrishna2015/qscroller-touch-scroll"
+          # Derive from the repository itself so scaffolded projects never
+          # point AnkiWeb users at the template author's page.
+          support-page: "${{ github.server_url }}/${{ github.repository }}"
           branches: 2.1.1-26.05+
           description-file: README.md
           addon-files: ${{ steps.build.outputs.asset }}

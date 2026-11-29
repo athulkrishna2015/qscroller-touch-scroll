@@ -63,6 +63,28 @@ class ConfigDialog(QDialog, LogTabMixin, SupportTabMixin):
     def save(self) -> None:
         self.accept()
 
+    def closeEvent(self, event):
+        # AnkiWebView registers global hooks on construction; without cleanup
+        # those handlers outlive the dialog and log warnings.
+        webview = getattr(self, "support_webview", None)
+        if webview is not None:
+            try:
+                webview.cleanup()
+            except Exception:
+                pass
+        super().closeEvent(event)
+
+
+def _mark_version_seen() -> None:
+    meta = _meta()
+    mark_welcome_seen(meta)
+    try:
+        from aqt import mw
+
+        mw.addonManager.writeAddonMeta(ADDON_PACKAGE, meta)
+    except Exception:
+        pass
+
 
 def on_config_dialog(*args, **kwargs):
     global _active_dialog
@@ -72,14 +94,21 @@ def on_config_dialog(*args, **kwargs):
             _active_dialog.activateWindow()
             return _active_dialog
         except Exception:
-            pass
+            _active_dialog = None
     initial_tab = kwargs.get("initial_tab", "")
-    _active_dialog = ConfigDialog(initial_tab=initial_tab)
-    if hasattr(_active_dialog, "exec"):
-        _active_dialog.exec()
-    else:
-        _active_dialog.exec_()
-    _active_dialog = None
+    dialog = ConfigDialog(initial_tab=initial_tab)
+    _active_dialog = dialog
+    try:
+        # Only record "seen" once the dialog really exists; otherwise a failed
+        # open would suppress the welcome for this version forever.
+        if kwargs.get("mark_seen", False):
+            _mark_version_seen()
+        if hasattr(dialog, "exec"):
+            dialog.exec()
+        else:
+            dialog.exec_()
+    finally:
+        _active_dialog = None
 
 
 def welcome_needed(meta: dict) -> bool:
@@ -94,17 +123,12 @@ def mark_welcome_seen(meta: dict) -> None:
 
 
 def check_support_on_update() -> None:
-    meta = _meta()
-    if not welcome_needed(meta):
+    if not welcome_needed(_meta()):
         return
-    mark_welcome_seen(meta)
-    try:
-        from aqt import mw
-
-        mw.addonManager.writeAddonMeta(ADDON_PACKAGE, meta)
-    except Exception:
-        pass
-    QTimer.singleShot(1200, lambda: on_config_dialog(initial_tab="Support"))
+    QTimer.singleShot(
+        1200,
+        lambda: on_config_dialog(initial_tab="Support", mark_seen=True),
+    )
 
 
 def close_config_dialog() -> None:

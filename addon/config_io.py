@@ -22,7 +22,9 @@ except Exception:
     logger = logging.getLogger(ADDON_NAME)
 
 _ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
-_write_lock = threading.Lock()
+# RLock because write_pretty_config_preserve_keys holds the lock while
+# calling read_meta_config().
+_write_lock = threading.RLock()
 
 
 def _meta_path() -> str:
@@ -74,20 +76,28 @@ def resolve_data_file(filename: str) -> str:
             logger.info("Migrated %s to %s", filename, data_dir)
         except Exception as exc:
             logger.error("Could not migrate %s: %s", filename, exc)
-            return old_path
+            # Never fall back to the addon folder: Anki wipes it on update.
     return new_path
 
 
 def read_meta_config() -> dict | None:
-    """Read config straight from meta.json (bypasses package-name lookup)."""
-    try:
-        with open(_meta_path(), encoding="utf-8") as handle:
-            meta = json.load(handle)
-        config = meta.get("config") if isinstance(meta, dict) else None
-        return config if isinstance(config, dict) else None
-    except Exception as exc:
-        logger.error("Could not read %s: %s", _meta_path(), exc)
-        return None
+    """Read config straight from meta.json (bypasses package-name lookup).
+
+    Anki rewrites meta.json non-atomically, so a read can land mid-write. Retry
+    a parse failure once instead of treating a torn read as missing config.
+    """
+    with _write_lock:
+        for attempt in range(2):
+            try:
+                with open(_meta_path(), encoding="utf-8") as handle:
+                    meta = json.load(handle)
+                config = meta.get("config") if isinstance(meta, dict) else None
+                return config if isinstance(config, dict) else None
+            except (OSError, ValueError) as exc:
+                if attempt:
+                    logger.error("Could not read %s: %s", _meta_path(), exc)
+                    return None
+    return None
 
 
 def atomic_write_json(path: str, data) -> None:

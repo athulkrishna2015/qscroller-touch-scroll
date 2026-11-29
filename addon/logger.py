@@ -19,7 +19,8 @@ LOG_FILENAME = f"{ADDON_PACKAGE}.log"
 class ContextFilter(logging.Filter):
     def filter(self, record):
         source = getattr(log_context, "source", None)
-        if source:
+        if source and not getattr(record, "_qscroller_source", None):
+            record._qscroller_source = True
             record.msg = f"[{source.upper()}] {record.msg}"
         return True
 
@@ -88,16 +89,13 @@ def rebind_file_logging() -> str:
             logger.removeHandler(handler)
     _add_context_filter(logger)
     log_file = _log_path()
-    try:
-        os.makedirs(os.path.dirname(log_file), exist_ok=True)
-    except Exception:
-        pass
-    try:
-        logger.addHandler(_build_file_handler(log_file))
-        if os.path.exists(log_file) and os.path.getsize(log_file) > 0:
-            logger.handlers[-1].doRollover()
-    except Exception:
-        pass
+    # Let failures reach the caller so __init__.py can report them instead of
+    # silently leaving the add-on with no working log file.
+    os.makedirs(os.path.dirname(log_file), exist_ok=True)
+    handler = _build_file_handler(log_file)
+    logger.addHandler(handler)
+    if os.path.exists(log_file) and os.path.getsize(log_file) > 0:
+        handler.doRollover()
     return log_file
 
 
@@ -115,10 +113,7 @@ def clear_log_file() -> None:
             os.remove(base)
     except OSError:
         pass
-    try:
-        logger.addHandler(_build_file_handler(base))
-    except Exception:
-        pass
+    logger.addHandler(_build_file_handler(base))
     logger.info("New session started. Log cleared.")
 
 

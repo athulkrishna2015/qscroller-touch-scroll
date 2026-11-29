@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 
 import os
-from aqt import mw
-from aqt.utils import openLink
 from aqt.qt import (
     QApplication,
     QCheckBox,
@@ -136,12 +134,16 @@ class SupportTabMixin:
         return self.support_tab
 
     def load_supporter_state(self):
-        meta = mw.addonManager.addonMeta(ADDON_PACKAGE)
+        from aqt import mw
+
+        meta = mw.addonManager.addonMeta(ADDON_PACKAGE) or {}
         self.supporter_check.blockSignals(True)
-        self.supporter_check.setChecked(meta.get("supporter_opt_out", False))
+        self.supporter_check.setChecked(bool(meta.get("supporter_opt_out", False)))
         self.supporter_check.blockSignals(False)
 
     def on_supporter_check_toggled(self, checked):
-        meta = mw.addonManager.addonMeta(ADDON_PACKAGE)
-        meta["supporter_opt_out"] = checked
+        from aqt import mw
+
+        meta = mw.addonManager.addonMeta(ADDON_PACKAGE) or {}
+        meta["supporter_opt_out"] = bool(checked)
         mw.addonManager.writeAddonMeta(ADDON_PACKAGE, meta)

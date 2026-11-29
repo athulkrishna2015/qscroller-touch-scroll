@@ -37,7 +37,7 @@ jobs:
           names = set(zipfile.ZipFile(package).namelist())
           assert "__init__.py" in names, "__init__.py must be at the ZIP root"
           assert "manifest.json" in names and "config.json" in names
-          assert "meta.json" not in names, "meta.json must never be shipped"
+          assert not any("meta.json" in n for n in names), "runtime metadata must never be shipped"
           assert not any(n.endswith(".log") or "__pycache__" in n for n in names)
           print("Package shape OK:", package)
           PY

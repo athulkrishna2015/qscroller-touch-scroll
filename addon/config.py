@@ -45,6 +45,10 @@ def get_raw_config() -> dict[str, Any]:
 
 def save_config(config: dict[str, Any]) -> None:
     config_io.write_pretty_config_preserve_keys(ADDON_PACKAGE, config)
+    # Our own config UI writes through here instead of Anki's config editor,
+    # so configUpdatedAction never fires. Drop the cached snapshot ourselves.
+    global _cache
+    _cache = None
 
 
 def ensure_defaults() -> dict[str, Any]:

@@ -74,7 +74,9 @@ def process_log_file(path: str, level: str, search: str) -> dict:
     """Stream the file, group multi-line records, filter, and cap the render."""
     needle = (search or "").strip().lower()
     total = matched = 0
-    level_filter = "INFO" if level == "ALL" else level
+    # "ALL" bypasses level filtering inside _matches(); do not silently turn
+    # it into INFO, which hid every DEBUG record.
+    level_filter = level
     kept = deque(maxlen=LOG_RENDER_CAP)
 
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
@@ -252,6 +254,10 @@ class LogTabMixin:
         def worker():
             return process_log_file(path, level, search)
 
+        # Record the in-flight fingerprint now. A slow read must not be
+        # dispatched again by the 1 s poll timer.
+        self._log_fingerprint = fingerprint
+
         def apply(result):
             if generation != getattr(self, "_log_gen", 0):
                 return
@@ -263,9 +269,18 @@ class LogTabMixin:
                 )
                 if not self.log_view.textCursor().hasSelection():
                     self.log_view.setHtml(result["html"])
-                self._log_fingerprint = fingerprint
+                else:
+                    # Keep the selection, but retry once it is cleared instead
+                    # of staying stale until the file changes again.
+                    self._log_fingerprint = None
+            except RuntimeError:
+                # Dialog was closed while the worker was running.
+                return
             except Exception as exc:
-                self.log_view.setPlainText(f"Error reading log: {exc}")
+                try:
+                    self.log_view.setPlainText(f"Error reading log: {exc}")
+                except RuntimeError:
+                    pass
 
         try:
             from aqt import mw

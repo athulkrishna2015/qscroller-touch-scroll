@@ -1,4 +1,4 @@
-ADDON_PACKAGE = __name__.split(".")[0]
+from ..constants import ADDON_PACKAGE
 
 
 def init_config_ui():

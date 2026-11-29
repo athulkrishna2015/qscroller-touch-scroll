@@ -21,6 +21,7 @@ build/
 
 # Runtime state (never commit or ship: personal config, secrets, logs)
 addon/meta.json
+addon/meta.json.bak*
 addon/user_files/
 addon/*.log
 addon/.tmp-*.json

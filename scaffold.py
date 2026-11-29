@@ -38,7 +38,12 @@ TOKEN_VERSION = _current_version()
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", "node_modules"}
 SKIP_FILE_SUFFIXES = (".ankiaddon", ".zip", ".pyc", ".pyo", ".log")
-SKIP_REPLACE_FILES = {"scaffold.py"}
+# Per-user runtime state must never be copied into a fresh project.
+SKIP_FILES = {"meta.json"}
+SKIP_FILE_PREFIXES = ("meta.json.bak",)
+# Keep scaffold.py so the generated project's test suite (which imports it)
+# is runnable, and so the new template is itself usable for further scaffolds.
+SKIP_REPLACE_FILES: set[str] = set()
 
 
 def slugify_package(value: str) -> str:
@@ -68,7 +73,11 @@ def build_mapping(name: str, package: str, addon_id: str, version: str) -> dict[
 def should_skip(path: Path) -> bool:
     if any(part in SKIP_DIRS for part in path.relative_to(TEMPLATE_ROOT).parts):
         return True
-    return path.name in SKIP_REPLACE_FILES or path.name.endswith(SKIP_FILE_SUFFIXES)
+    return (
+        path.name in SKIP_FILES
+        or path.name.startswith(SKIP_FILE_PREFIXES)
+        or path.name.endswith(SKIP_FILE_SUFFIXES)
+    )
 
 
 def rewrite_file(path: Path, mapping: dict[str, str]) -> None:

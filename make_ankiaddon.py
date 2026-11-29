@@ -27,7 +27,11 @@ from bump import (
 
 ADDON_DIR = "addon"
 ALWAYS_INCLUDE = {"config.json"}
+# Runtime metadata must never be shipped: it contains per-user state such as
+# last_seen_version and supporter_opt_out. Anki writes ``meta.json.bak*`` when
+# rotating that file, so match the whole family, not just the exact name.
 NEVER_INCLUDE = {"meta.json"}
+NEVER_INCLUDE_PREFIXES = ("meta.json.bak",)
 SKIP_SUFFIXES = (".log", ".pyc", ".pyo")
 
 
@@ -107,8 +111,12 @@ def create_ankiaddon(explicit_version: str | None = None, clean: bool = False) -
                 pass
 
     patterns = load_gitignore_patterns(root)
+    # Write the artifact into the project root, not whatever directory the
+    # command happened to be run from.
+    zip_path = root / zip_name
+    final_path = root / final_name
     print(f"Creating {final_name} from {ADDON_DIR}/ ...")
-    with zipfile.ZipFile(zip_name, "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
         for folder, dirs, files in os.walk(addon_path):
             dirs[:] = [
                 d for d in dirs
@@ -120,14 +128,17 @@ def create_ankiaddon(explicit_version: str | None = None, clean: bool = False) -
                     pass
                 elif is_ignored(path, root, patterns) or filename in NEVER_INCLUDE:
                     continue
+                elif filename.startswith(NEVER_INCLUDE_PREFIXES):
+                    continue
                 elif filename.endswith(SKIP_SUFFIXES) or ".log." in filename:
                     continue
-                # __init__.py must sit at the ZIP root, hence relative to addon/.
-                archive.write(path, path.relative_to(addon_path))
+                # __init__.py must sit at the ZIP root. Force forward slashes so
+                # the archive is valid on every platform, not just Linux.
+                archive.write(path, path.relative_to(addon_path).as_posix())
 
-    if os.path.exists(final_name):
-        os.remove(final_name)
-    os.rename(zip_name, final_name)
+    if final_path.exists():
+        os.remove(final_path)
+    os.rename(zip_path, final_path)
     print(f"Successfully created: {final_name}")
     return 0
 
