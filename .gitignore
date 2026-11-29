@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# Build / release artifacts
+*.ankiaddon
+*.zip
+dist/
+build/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Runtime state (never commit or ship: personal config, secrets, logs)
+addon/meta.json
+addon/user_files/
+addon/*.log
+addon/.tmp-*.json
+
+# Local-only notes
+scratch/

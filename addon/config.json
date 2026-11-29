@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "touch_scroll": true,
+  "drag_threshold": 6.0,
+  "kinetic": true,
+  "greeting": "Hello from QScroller Touch Scroll",
+  "max_items": 5,
+  "debug_logging": false,
+  "auto_clear_logs": true,
+  "config_version": 1
+}

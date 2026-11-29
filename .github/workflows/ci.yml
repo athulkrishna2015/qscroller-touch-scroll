@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Unit tests (no Anki required)
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Syntax check
+        run: |
+          python3 -c "import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8')) for p in pathlib.Path('addon').rglob('*.py')]"
+          python3 -c "import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8')) for p in pathlib.Path('.').glob('*.py')]"
+
+      - name: Verify the package builds and has the right shape
+        run: |
+          python3 make_ankiaddon.py 0.0.0
+          python3 - <<'PY'
+          import glob, zipfile
+          package = glob.glob("*.ankiaddon")[0]
+          names = set(zipfile.ZipFile(package).namelist())
+          assert "__init__.py" in names, "__init__.py must be at the ZIP root"
+          assert "manifest.json" in names and "config.json" in names
+          assert "meta.json" not in names, "meta.json must never be shipped"
+          assert not any(n.endswith(".log") or "__pycache__" in n for n in names)
+          print("Package shape OK:", package)
+          PY
+
+      - name: Check AnkiWeb description size
+        run: |
+          SIZE=$(wc -c < README.md)
+          echo "README.md is $SIZE bytes (limit 65535)"
+          test "$SIZE" -le 65535

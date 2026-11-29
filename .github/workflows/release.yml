@@ -1,0 +1,156 @@
+name: Release
+
+# Publish from a GitHub release: draft first, then publish as the gate.
+# Publishing fires this workflow, which runs tests, rebuilds the .ankiaddon
+# from the tag (version forced to the tag), attaches it to the release and
+# uploads it to AnkiWeb. No asset is attached by hand.
+#
+# One-time setup: ANKIWEB_USERNAME / ANKIWEB_PASSWORD secrets, and
+# ANKIWEB_ADDON_ID variable after the first publish (leave unset to create it).
+#
+# Rehearse: Actions -> Release -> Run workflow -> tag = main, dry_run = on.
+# Republish: same dialog -> tag = vX.Y.Z, dry_run = off.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to rebuild/republish (e.g. v0.1.0). With dry_run, a branch is also accepted."
+        required: true
+      dry_run:
+        description: "Rehearse: tests + build only; skip release and AnkiWeb uploads"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve and validate ref
+        id: ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_REF: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          ref="${EVENT_TAG:-$INPUT_REF}"
+          if [ -z "$ref" ]; then
+            echo "::error::No ref given. Pass one via workflow_dispatch." >&2
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$ref" >/dev/null 2>&1; then
+            is_tag=true
+          elif [ "$DRY_RUN" = "true" ] && gh api "repos/$GITHUB_REPOSITORY/branches/$ref" >/dev/null 2>&1; then
+            is_tag=false
+            echo "::notice::'$ref' is a branch; rehearsal only, nothing will be published."
+          else
+            echo "::error::'$ref' is neither a tag nor a (dry-run) branch." >&2
+            exit 1
+          fi
+          if [ "$is_tag" = "true" ] && ! gh release view "$ref" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$DRY_RUN" != "true" ]; then
+              echo "::error::No GitHub release for '$ref'. Create one first." >&2
+              exit 1
+            fi
+            echo "::warning::No release for '$ref'; dry run skips uploads anyway."
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "dry_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out the ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.ref.outputs.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Derive version
+        id: version
+        env:
+          TAG: ${{ steps.ref.outputs.ref }}
+          DRY_RUN: ${{ steps.ref.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "Building $version from $TAG"
+          elif [ "$DRY_RUN" = "true" ]; then
+            version=$(cat addon/VERSION)
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              echo "::error::addon/VERSION is invalid: '$version'" >&2
+              exit 1
+            fi
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "Rehearsal from branch: building with tree version $version"
+          else
+            echo "::error::'$TAG' is not a version tag." >&2
+            exit 1
+          fi
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests
+
+      - name: Build .ankiaddon
+        id: build
+        run: |
+          set -euo pipefail
+          python3 make_ankiaddon.py "${{ steps.version.outputs.version }}"
+          asset=$(ls qscroller_touch_scroll_v*.ankiaddon)
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+          echo "Built $asset"
+
+      - name: Check AnkiWeb description size
+        run: |
+          set -euo pipefail
+          size=$(wc -c < README.md)
+          echo "README.md: $size bytes (AnkiWeb limit 65535)"
+          if [ "$size" -gt 65535 ]; then
+            echo "::error::README.md exceeds 65535 bytes; AnkiWeb would silently keep the old description." >&2
+            exit 1
+          fi
+
+      - name: Attach to GitHub release
+        if: steps.ref.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ref.outputs.ref }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ASSET: ${{ steps.build.outputs.asset }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "QScroller Touch Scroll $VERSION" --generate-notes
+          fi
+          gh release upload "$TAG" "$ASSET" --clobber
+
+      - name: Upload to AnkiWeb
+        id: ankiweb
+        if: steps.ref.outputs.dry_run != 'true'
+        uses: athulkrishna2015/ankiweb-api@v1
+        with:
+          username: ${{ secrets.ANKIWEB_USERNAME }}
+          password: ${{ secrets.ANKIWEB_PASSWORD }}
+          addon-id: ${{ vars.ANKIWEB_ADDON_ID }}
+          title: "QScroller Touch Scroll"
+          tags: "anki productivity"
+          support-page: "https://github.com/athulkrishna2015/qscroller-touch-scroll"
+          branches: 2.1.1-26.05+
+          description-file: README.md
+          addon-files: ${{ steps.build.outputs.asset }}
+
+      - name: Report AnkiWeb add-on ID
+        if: steps.ref.outputs.dry_run != 'true'
+        run: echo "Published AnkiWeb add-on ID = ${{ steps.ankiweb.outputs.addon-id }}"
