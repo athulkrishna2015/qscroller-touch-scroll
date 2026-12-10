@@ -364,16 +364,14 @@ class _TouchScroller(QObject):
 _scrollers = []
 
 
-def enable_browser_touch_scroll(browser) -> None:
+def _enable_view_touch_scroll(view, header=None) -> None:
     settings = get_settings()
-    form = getattr(browser, "form", None)
-    view = getattr(form, "tableView", None) if form is not None else None
-    existing = getattr(view, _MARK, None) if view is not None else None
+    if view is None:
+        return
+    existing = getattr(view, _MARK, None)
     if not settings.enabled or not settings.touch_scroll:
         if existing is not None:
             existing.apply_settings(settings)
-        return
-    if view is None:
         return
     if existing is not None:
         existing.apply_settings(settings)
@@ -382,51 +380,41 @@ def enable_browser_touch_scroll(browser) -> None:
     view.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
     viewport = view.viewport()
     viewport.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
-    view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    try:
+        view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    except Exception:
+        pass
 
     scroller = _TouchScroller(
         view,
         drag_threshold=getattr(settings, CFG_DRAG_THRESHOLD, 6.0),
         kinetic=bool(getattr(settings, CFG_KINETIC, True)),
     )
-    header = view.horizontalHeader()
+    if header is None:
+        try:
+            header = view.horizontalHeader()
+        except Exception:
+            header = None
     scroller._header = header
-    header.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
+    if header is not None:
+        try:
+            header.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
+            header.installEventFilter(scroller)
+        except Exception:
+            pass
     view.installEventFilter(scroller)
     viewport.installEventFilter(scroller)
-    header.installEventFilter(scroller)
     setattr(view, _MARK, scroller)
     _scrollers.append(scroller)
-    logger.info("Touch scrolling enabled on Browser table")
+    logger.info("Touch scrolling enabled on %s", type(view).__name__)
 
 
-def reapply_settings(settings=None) -> None:
-    """Push current config to every live Browser scroller."""
-    if settings is None:
-        settings = get_settings()
-    for scroller in list(_scrollers):
-        if sip is not None and hasattr(sip, "isdeleted"):
-            try:
-                if sip.isdeleted(scroller) or sip.isdeleted(scroller._view):
-                    _scrollers.remove(scroller)
-                    continue
-            except Exception:
-                pass
-        scroller.apply_settings(settings)
+def enable_browser_touch_scroll(browser) -> None:
+    form = getattr(browser, "form", None)
+    view = getattr(form, "tableView", None) if form is not None else None
+    _enable_view_touch_scroll(view)
 
-
-def on_config_updated(*args, **kwargs) -> None:
-    reapply_settings()
-
-
-def init_hooks() -> None:
-    try:
-        gui_hooks.browser_will_show.append(enable_browser_touch_scroll)
-    except Exception:
-        logger.exception("Could not install browser touch-scroll hook")
-    try:
-        from aqt import mw
-
-        mw.addonManager.setConfigUpdatedAction(ADDON_PACKAGE, on_config_updated)
-    except Exception:
-        logger.exception("Could not register config-update callback")
+    sidebar = getattr(browser, "sidebar", None)
+    if sidebar is None:
+        sidebar = getattr(browser, "sidebarTree", None)
+    _enable_view_touch_scroll(sidebar)
