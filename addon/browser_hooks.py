@@ -418,3 +418,35 @@ def enable_browser_touch_scroll(browser) -> None:
     if sidebar is None:
         sidebar = getattr(browser, "sidebarTree", None)
     _enable_view_touch_scroll(sidebar)
+
+
+def reapply_settings(settings=None) -> None:
+    """Push current config to every live Browser scroller."""
+    if settings is None:
+        settings = get_settings()
+    for scroller in list(_scrollers):
+        if sip is not None and hasattr(sip, "isdeleted"):
+            try:
+                if sip.isdeleted(scroller) or sip.isdeleted(scroller._view):
+                    _scrollers.remove(scroller)
+                    continue
+            except Exception:
+                pass
+        scroller.apply_settings(settings)
+
+
+def on_config_updated(*args, **kwargs) -> None:
+    reapply_settings()
+
+
+def init_hooks() -> None:
+    try:
+        gui_hooks.browser_will_show.append(enable_browser_touch_scroll)
+    except Exception:
+        logger.exception("Could not install browser touch-scroll hook")
+    try:
+        from aqt import mw
+
+        mw.addonManager.setConfigUpdatedAction(ADDON_PACKAGE, on_config_updated)
+    except Exception:
+        logger.exception("Could not register config-update callback")

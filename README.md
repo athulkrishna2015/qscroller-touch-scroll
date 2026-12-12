@@ -7,7 +7,8 @@ many rows instead of scrolling.
 
 ## Features
 
-- Single-finger drag pans the Browser list.
+- Single-finger drag pans the Browser list and the Browser sidebar
+  (decks/tags/flags tree).
 - Quick flick adds kinetic (inertial) scrolling.
 - Stationary tap still selects exactly one card.
 - Two-finger swipe scrolls without multi-selecting rows.
